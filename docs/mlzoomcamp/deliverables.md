@@ -1,0 +1,22 @@
+# Deliverables
+
+- `README.md` containing:
+  - A description of the problem (plus evaluation metric, EDA summary, modeling approach/metrics, API example, and architecture diagram/sketch)
+  - Clear instructions on how to run the project (locally and via Docker)
+- Dataset:
+  - Either committed directly to the repository or accompanied by clear instructions on how to download it
+- Exploratory and modeling notebook (suggested filename: `notebook.ipynb`) covering:
+  - Data preparation and data cleaning (reproducible preprocessing, no data leakage)
+  - Exploratory data analysis (EDA) and feature importance analysis
+  - Model selection and hyperparameter tuning (baseline + at least 3 models, cross-validation, summary table)
+- Training script (suggested filename: `train.py`) covering:
+  - Training the final model
+  - Serializing or saving the model to disk (for example, via `pickle` or a model-serving framework such as BentoML)
+- Inference/serving script (suggested filename: `predict.py`, optionally alongside `serve.py`) covering:
+  - Loading the saved model
+  - Exposing it through a web service (such as Flask, FastAPI, BentoML, or KServe, including `POST /predict` and `GET /health`)
+- Dependency specification files:
+  - `Pipfile` and `Pipfile.lock` (if using Pipenv), or an equivalent environment specification (`pyproject.toml`, `requirements.txt`, or a Conda environment file)
+- `Dockerfile` configured to build and run the prediction service (with build and run instructions)
+- Deployment evidence:
+  - A live URL for the deployed service, or a video/screenshot demonstrating interaction with the deployed service (plus access and teardown details if deployed to cloud)
