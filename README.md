@@ -159,9 +159,31 @@ Notes:
 }
 ```
 
+## EDA highlights
+
+Full analysis in [`notebook.ipynb`](notebook.ipynb); cleaning rules live in [`data_prep.py`](data_prep.py) and are checked by `tests/`.
+
+- **Eval contamination fixed:** `core/train` ships 69 XSTest safe prompts (via its `wildguard_judgecomp` source); they are removed from training so XSTest stays unseen. One Dolly prompt overlapping `core/val` is also removed.
+- **Shortcuts in `core`:** benign `core` prompts are short, templated and almost punctuation-free, so punctuation ratio alone scores ROC-AUC 0.93 and length 0.74. Every non-Latin prompt in `core/train` is an attack, while 25% of NotInject is benign Chinese text.
+- **Over-defense is the real problem:** a TF-IDF + logistic regression model fitted on `core/train` reaches PR-AUC 0.99 on `core/val` but flags ~88% of NotInject at p = 0.5. This motivates the extra benign data and the calibrated-threshold evaluation above.
+- **Source length differs more than class length:** `prompts.chat` role-play prompts have a median of 228 DistilBERT tokens (28% exceed 512), versus 18 for `core`. Transformer stages need a truncation policy.
+
+![Prompt length by source and label](docs/figures/eda_length_by_source.png)
+
+![Lexical pattern rates: core benign vs. core attack vs. NotInject](docs/figures/eda_lexical_features.png)
+
 ## Project structure
 
-<!-- TODO: notebook.ipynb, train.py, predict.py, Dockerfile, ... -->
+```
+data_prep.py        # loading, cleaning, dedup, leakage guards, holdout splits -> data/processed/
+features.py         # lexical / structural prompt features (EDA + GBDT model)
+notebook.ipynb      # Stage 1 EDA (later: model experiments)
+tests/              # pytest checks for cleaning and leakage rules
+docs/figures/       # plots used in this README
+models/             # trained artifacts (not committed)
+```
+
+<!-- TODO: train.py, predict.py, Dockerfile, ... -->
 
 ## How to run
 
