@@ -1,6 +1,10 @@
 # Datasets are downloaded, not committed (see README "Data")
 data/
 
+# Model artifacts (kept out of git until final artifact strategy is decided)
+models/*
+!models/.gitkeep
+
 # Python
 __pycache__/
 *.pyc

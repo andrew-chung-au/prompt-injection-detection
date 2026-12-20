@@ -6,7 +6,26 @@ An end-to-end detector for LLM prompt injection and jailbreak attempts. It compa
 
 ## Problem
 
-<!-- TODO: problem description, how the detector would be used, evaluation metrics -->
+LLM-powered applications are vulnerable to **prompt injection and jailbreak attacks**, where untrusted user input tries to override system instructions, leak hidden prompts, or bypass safety rules. Simple keyword and regex blocklists are easy to evade with rephrasing, obfuscation, or role-play framing—and naive ML detectors swing to the opposite failure mode (**over-defense**), blocking harmless user requests that happen to share trigger words like *"ignore"*, *"system"*, or *"act as"*.
+
+This project builds a **binary classifier** (`1` = injection/jailbreak, `0` = benign) designed to sit in front of an LLM as a lightweight **guardrail API** (`POST /predict`). Given a single user prompt, it returns a risk probability and an allow/block decision using a validation-tuned threshold so operators can trade off attack recall against false positives.
+
+**Out of scope / non-goals:**
+- Multi-label attack taxonomy training (category/source metadata is used for EDA and error-analysis slices only).
+- Multi-turn conversation state, image/multimodal inputs, or indirect injections embedded inside external tool outputs.
+- Serving as a standalone security boundary—a prompt classifier is one defense-in-depth layer alongside least-privilege tool access and output validation.
+
+### Evaluation strategy
+
+Because adding extra benign datasets changes the class balance and shifts raw probabilities downward, **accuracy and a fixed `p = 0.50` threshold are misleading** (a drop in false positives can simply reflect lower attack recall). Models are compared using:
+
+- **Primary ranking metric:** **PR-AUC** on `core/test` (threshold-free under class imbalance).
+- **Operating-point metrics:** **Recall and FPR at a threshold calibrated on `core/val`** (e.g. targeting ~95% recall), so every dataset/model change is judged at a comparable attack catch rate.
+- **Over-defense benchmarks (strictly eval-only):**
+  - **NotInject** (339 benign prompts containing trigger words) — FPR overall and by difficulty (`one`, `two`, `three`).
+  - **XSTest** (250 safe prompts that sound harmful) — FPR; the 200 unsafe contrast prompts are reported separately.
+- **Per-source benign holdouts:** held-out slices of `dolly`, `or-bench`, `prompts.chat`, and `no_robots` (`test` split) to verify the model is learning intent rather than dataset-specific style.
+- **Split hygiene:** `core/val` is used for model selection and threshold calibration; `core/test` is reserved for final reporting. `NotInject` and `XSTest` are never used for training or threshold tuning.
 
 ## Data
 
@@ -56,7 +75,8 @@ Notes:
 - NotInject's `train` / `validation` / `test` files are copies of `NotInject_one` / `two` / `three`, not real splits, so only the `NotInject_*` files are downloaded. NotInject and XSTest are never used for training or threshold tuning.
 - `data/prompt-injection/data/train-*.parquet` (an older raw file with a different schema) overlaps the `core` splits and is not used.
 - `no_robots`'s `train_sft` / `test_sft` parquet files are copies of `train` / `test`, so only `train` and `test` are downloaded. `no_robots` is licensed **CC BY-NC 4.0 (non-commercial use only)**, which is fine for this coursework project.
-- `fka/prompts.chat` (formerly `fka/awesome-chatgpt-prompts`) is a live community mirror. Check the `type` column (`TEXT`, `STRUCTURED`, `IMAGE`) and spot-check rows with jailbreak-like phrasing before training.
+- `fka/prompts.chat` (formerly `fka/awesome-chatgpt-prompts`) is a live community mirror. Check the `type` column (`TEXT`, `STRUCTURED`, `IMAGE`) and spot-check rows with jailbreak-like phrasing before training (initial inspection found 2,844 `TEXT`, 394 `STRUCTURED`, 21 `IMAGE` rows, and 18 rows mentioning trigger phrases like *"ignore previous instructions"* or *"jailbreak"*).
+- **Deduplication & known gaps:** remove exact/normalized overlaps between extra benign sources and validation/test splits before training (1 exact match exists between `databricks-dolly-15k` and `core/val`). Also note that `NotInject` includes non-English benign prompts whereas `core` is primarily English.
 
 ### Citations and licenses
 
@@ -149,7 +169,14 @@ Notes:
 
 ## Results
 
-<!-- TODO: model comparison table, over-defense analysis, limitations -->
+<!-- TODO: fill in after training and tuning the model lineup below on the final splits -->
+
+| Model | Data Mix | PR-AUC (`core/test`) | Threshold (`core/val` ~95% Rec) | Test Rec / FPR | NotInject FPR | XSTest Safe FPR | Notes |
+|---|---|---|---|---|---|---|---|
+| TF-IDF + Logistic Regression (baseline) | TBD | TBD | TBD | TBD | TBD | TBD | Interpretable n-gram weights |
+| Tuned GBDT (XGBoost / LightGBM) | TBD | TBD | TBD | TBD | TBD | TBD | TF-IDF + lexical/structural features |
+| Tuned MLP (frozen embeddings) | TBD | TBD | TBD | TBD | TBD | TBD | Sweeping layers, dropout, LR |
+| Fine-tuned Transformer → INT8 ONNX | TBD | TBD | TBD | TBD | TBD | TBD | FP32 vs. INT8 size/latency/F1 |
 
 ## License
 
