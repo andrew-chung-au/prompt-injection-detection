@@ -36,3 +36,7 @@ dev = [
 [tool.uv]
 package = false
 default-groups = ["dev", "train"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
