@@ -1,7 +1,7 @@
 """Hand-crafted lexical / structural prompt features.
 
-Used for EDA in Stage 1 and as the compact feature set for the gradient-boosted
-tree model in Stage 2. Pure-regex, no model downloads, so it is cheap to serve.
+Used for EDA and as the compact feature set for the gradient-boosted
+tree model. Pure-regex, no model downloads, so it is cheap to serve.
 """
 
 from __future__ import annotations

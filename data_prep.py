@@ -1,4 +1,4 @@
-"""Reproducible data loading, cleaning and splitting (Stage 1).
+"""Reproducible data loading, cleaning and splitting.
 
 Every dataset is loaded into one common schema:
 
