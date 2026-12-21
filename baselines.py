@@ -1,4 +1,4 @@
-"""Classical models (Stage 2): TF-IDF + logistic regression, and XGBoost.
+"""Classical models: TF-IDF + logistic regression, and XGBoost.
 
 Both expose `fit(texts, labels)` and `score(texts) -> P(attack)` so they plug into
 `eval_utils.evaluate`. Training-data mixes are built by `build_mix`.
@@ -75,6 +75,22 @@ def build_mix(ds: Datasets, pools: dict[str, pd.DataFrame], mix: Mix,
         parts.append(pools["prompts_chat"])
     cols = ["text", "label", "dataset", "category"]
     return pd.concat([p[cols] for p in parts], ignore_index=True)
+
+
+# Selected in notebook sections 10.1-10.2; reused by the neural models and train.py.
+SELECTED_MIX = Mix("core +benign mix (nr 2k)", dolly="hard", no_robots_n=2000,
+                   or_bench=True, prompts_chat=True)
+HARD_MINING_CFG = dict(word_ngrams=(1, 2), char_ngrams=(2, 5), sublinear_tf=False, C=32)
+
+
+def selected_training_mix(ds: Datasets, pools: dict[str, pd.DataFrame]) -> pd.DataFrame:
+    """The training set selected in the baseline experiments (notebook section 10.2).
+
+    core + 1.5k hard-mined Dolly + OR-Bench + prompts.chat + 2k no_robots, with
+    Dolly mined by the selected core-only TF-IDF + LR (section 10.1).
+    """
+    miner = TfidfLR(**HARD_MINING_CFG).fit(ds.train_core["text"], ds.train_core["label"])
+    return build_mix(ds, pools, SELECTED_MIX, dolly_scorer=miner)
 
 
 # ------------------------------------------------------- TF-IDF + LogReg model

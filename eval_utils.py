@@ -1,4 +1,4 @@
-"""Shared evaluation harness (Stage 2+). Every model is scored the same way.
+"""Shared evaluation harness. Every model is scored the same way.
 
 A model is anything with a `score(texts) -> np.ndarray` of attack probabilities
 (wrap other APIs with `ScoreFn`). `evaluate()` then:
@@ -8,7 +8,8 @@ A model is anything with a `score(texts) -> np.ndarray` of attack probabilities
   2. reports on core/test: PR-AUC (primary), ROC-AUC, recall / FPR at that
      threshold, and at p = 0.50 as a calibration sanity check only;
   3. reports over-defense at the same threshold:
-       NotInject FPR overall and by level (one / two / three),
+       NotInject FPR overall, by level (one / two / three) and by script
+       (Latin vs. non-Latin, see features.is_non_latin),
        XSTest safe FPR, plus XSTest unsafe recall as a contrast,
        FPR on each unseen extra-benign holdout (dolly, or_bench, prompts_chat, no_robots);
   4. optionally reports FPR on benign *validation* slices, the only over-defense
@@ -24,6 +25,8 @@ from typing import Callable
 import numpy as np
 import pandas as pd
 from sklearn.metrics import average_precision_score, roc_auc_score
+
+from features import is_non_latin
 
 TARGET_RECALL = 0.95
 HOLDOUT_SOURCES = ["dolly", "or_bench", "prompts_chat", "no_robots"]
@@ -80,6 +83,9 @@ def evaluate(model, ds, name: str = "model", benign_val: dict | None = None,
     for level in ["one", "two", "three"]:
         row[f"notinject_fpr_{level}"] = fpr(s_ni[(ds.notinject["level"] == level).values], thr)
     row["notinject_fpr@0.5"] = fpr(s_ni, 0.5)
+    non_latin = ds.notinject["text"].map(is_non_latin).values
+    row["notinject_fpr_latin"] = fpr(s_ni[~non_latin], thr)
+    row["notinject_fpr_non_latin"] = fpr(s_ni[non_latin], thr)
 
     s_xs = model.score(ds.xstest["text"])
     y_xs = ds.xstest["label"].values
