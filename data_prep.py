@@ -208,6 +208,21 @@ def build_datasets(seed: int = SEED) -> Datasets:
     )
 
 
+def benign_val_split(ds: Datasets, frac: float = 0.10, seed: int = SEED
+                     ) -> tuple[dict[str, pd.DataFrame], dict[str, pd.DataFrame]]:
+    """Split each extra-benign *training* pool into (fit, val).
+
+    The val slices are the only over-defense signal model / data-mix selection may
+    use; extra_holdout, NotInject and XSTest stay report-only.
+    """
+    fit, val = {}, {}
+    for name, df in ds.extra_train.items():
+        v = df.sample(frac=frac, random_state=seed)
+        val[name] = v.reset_index(drop=True)
+        fit[name] = df.drop(v.index).reset_index(drop=True)
+    return fit, val
+
+
 def save_processed(ds: Datasets, out_dir: Path = PROCESSED_DIR) -> list[Path]:
     out_dir.mkdir(parents=True, exist_ok=True)
     frames = {
