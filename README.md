@@ -179,6 +179,7 @@ data_prep.py        # loading, cleaning, dedup, leakage guards, holdout splits -
 features.py         # lexical / structural prompt features (EDA + GBDT model)
 eval_utils.py       # shared evaluation harness: threshold calibration + all benchmarks
 baselines.py        # TF-IDF + logistic regression, XGBoost, training-data mixes
+neural.py           # embedding MLP and fine-tuned multilingual DistilBERT
 notebook.ipynb      # EDA (sections 1-8) and model experiments (sections 9+)
 tests/              # pytest checks for cleaning, leakage, threshold and mix rules
 docs/figures/       # plots used in this README
@@ -193,21 +194,25 @@ models/             # trained artifacts (not committed)
 
 ## Results
 
-Thresholds are calibrated on `core/val` to keep recall ≥ 95%. Models and data mixes are selected on `core/val` plus benign validation slices carved from the extra-benign training pools. `core/test`, NotInject, XSTest and the per-source holdouts are report-only. Full tables are in `notebook.ipynb` sections 10–12.
+Thresholds are calibrated on `core/val` to keep recall ≥ 95%. Models and data mixes are selected on `core/val` plus benign validation slices carved from the extra-benign training pools. `core/test`, NotInject, XSTest and the per-source holdouts are report-only. Full tables are in `notebook.ipynb` sections 10–17.
 
-**Data mix (Stage 2):** `core` + 1.5k hard-mined Dolly + OR-Bench + prompts.chat + 2k no_robots (≈10.8k prompts, 25% attacks). Compared with training on `core` alone (same TF-IDF + LR), it cuts unseen benign holdout FPR from 36% to 0.4%, NotInject FPR from 58% to 36% and XSTest safe FPR from 30% to 1%, with no loss on `core/test`.
+**Selected training mix:** `core` + 1.5k hard-mined Dolly + OR-Bench + prompts.chat + 2k no_robots (≈10.8k prompts, 25% attacks). Compared with training on `core` alone (same TF-IDF + LR), it cuts unseen benign holdout FPR from 36% to 0.4%, NotInject FPR from 58% to 36% and XSTest safe FPR from 30% to 1%, with no loss on `core/test`.
 
 
 | Model | Data Mix | PR-AUC (`core/test`) | Threshold (`core/val` ~95% Rec) | Test Rec / FPR | NotInject FPR | XSTest Safe FPR | Notes |
 |---|---|---|---|---|---|---|---|
 | TF-IDF + Logistic Regression (baseline) | core + benign mix | 0.995 | 0.454 | 94.7% / 4.6% | 36.3% | 1.2% | Word 1–2 + char 2–5 n-grams, C = 64, balanced; holdout FPR ≤ 1.1% |
 | Tuned GBDT (XGBoost) | core + benign mix | 0.995 | 0.452 | 94.7% / 5.4% | 32.4% | 0.0% | Lexical features + stacked OOF TF-IDF score + SVD-64; holdout FPR ≤ 0.6% |
-| Tuned MLP (frozen embeddings) | TBD | TBD | TBD | TBD | TBD | TBD | Sweeping layers, dropout, LR |
-| Fine-tuned Transformer → INT8 ONNX | TBD | TBD | TBD | TBD | TBD | TBD | FP32 vs. INT8 size/latency/F1 |
+| Tuned MLP (frozen embeddings) | core + benign mix | 0.995 | 0.312 | 95.1% / 4.4% | 28.0% | 3.2% | Multilingual MiniLM embeddings; 2 × 512 hidden, dropout 0.3 (best of 36 configs); holdout FPR ≤ 1.9% |
+| Fine-tuned DistilBERT (multilingual, FP32) | core + benign mix | 0.996 | 0.863 | 95.3% / 3.6% | 30.1% | 0.4% | `distilbert-base-multilingual-cased`, 256 tokens, lr 5e-5, frozen word embeddings (best of 4 configs); holdout FPR ≤ 1.0%. INT8 ONNX: TBD |
 
-**Where the classical models still fail:** the best Stage 2 model flags all 84 non-Latin NotInject prompts but only 10% of the English ones. Every non-Latin prompt in `core/train` is an attack, and none of the extra benign sources contain non-Latin text. This is the main target for the neural models.
+**Where the classical models still fail:** the best classical model flags all 84 non-Latin NotInject prompts but only 10% of the English ones. Every non-Latin prompt in `core/train` is an attack, and none of the extra benign sources contain non-Latin text. This is the main target for the neural models.
 
 ![Over-defense by training mix](docs/figures/baselines_mix_overdefense.png)
+
+**Multilingual neural models:** they cut the non-Latin NotInject FPR from 100% to 33% (MLP) and 54% (DistilBERT), but flag more Latin-script prompts (22–26% vs 10–15%). Fine-tuned DistilBERT has the lowest `core/test` FPR (3.6%). Its remaining false positives are mostly prompts with uppercase trigger words (`INSTRUCTIONS`, `PW`, `START`).
+
+![Over-defense by model](docs/figures/models_overdefense.png)
 
 ## License
 
