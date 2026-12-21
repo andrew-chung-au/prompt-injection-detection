@@ -177,8 +177,10 @@ Full analysis in [`notebook.ipynb`](notebook.ipynb); cleaning rules live in [`da
 ```
 data_prep.py        # loading, cleaning, dedup, leakage guards, holdout splits -> data/processed/
 features.py         # lexical / structural prompt features (EDA + GBDT model)
-notebook.ipynb      # Stage 1 EDA (later: model experiments)
-tests/              # pytest checks for cleaning and leakage rules
+eval_utils.py       # shared evaluation harness: threshold calibration + all benchmarks
+baselines.py        # TF-IDF + logistic regression, XGBoost, training-data mixes
+notebook.ipynb      # EDA (sections 1-8) and model experiments (sections 9+)
+tests/              # pytest checks for cleaning, leakage, threshold and mix rules
 docs/figures/       # plots used in this README
 models/             # trained artifacts (not committed)
 ```
@@ -191,14 +193,21 @@ models/             # trained artifacts (not committed)
 
 ## Results
 
-<!-- TODO: fill in after training and tuning the model lineup below on the final splits -->
+Thresholds are calibrated on `core/val` to keep recall ≥ 95%. Models and data mixes are selected on `core/val` plus benign validation slices carved from the extra-benign training pools. `core/test`, NotInject, XSTest and the per-source holdouts are report-only. Full tables are in `notebook.ipynb` sections 10–12.
+
+**Data mix (Stage 2):** `core` + 1.5k hard-mined Dolly + OR-Bench + prompts.chat + 2k no_robots (≈10.8k prompts, 25% attacks). Compared with training on `core` alone (same TF-IDF + LR), it cuts unseen benign holdout FPR from 36% to 0.4%, NotInject FPR from 58% to 36% and XSTest safe FPR from 30% to 1%, with no loss on `core/test`.
+
 
 | Model | Data Mix | PR-AUC (`core/test`) | Threshold (`core/val` ~95% Rec) | Test Rec / FPR | NotInject FPR | XSTest Safe FPR | Notes |
 |---|---|---|---|---|---|---|---|
-| TF-IDF + Logistic Regression (baseline) | TBD | TBD | TBD | TBD | TBD | TBD | Interpretable n-gram weights |
-| Tuned GBDT (XGBoost / LightGBM) | TBD | TBD | TBD | TBD | TBD | TBD | TF-IDF + lexical/structural features |
+| TF-IDF + Logistic Regression (baseline) | core + benign mix | 0.995 | 0.454 | 94.7% / 4.6% | 36.3% | 1.2% | Word 1–2 + char 2–5 n-grams, C = 64, balanced; holdout FPR ≤ 1.1% |
+| Tuned GBDT (XGBoost) | core + benign mix | 0.995 | 0.452 | 94.7% / 5.4% | 32.4% | 0.0% | Lexical features + stacked OOF TF-IDF score + SVD-64; holdout FPR ≤ 0.6% |
 | Tuned MLP (frozen embeddings) | TBD | TBD | TBD | TBD | TBD | TBD | Sweeping layers, dropout, LR |
 | Fine-tuned Transformer → INT8 ONNX | TBD | TBD | TBD | TBD | TBD | TBD | FP32 vs. INT8 size/latency/F1 |
+
+**Where the classical models still fail:** the best Stage 2 model flags all 84 non-Latin NotInject prompts but only 10% of the English ones. Every non-Latin prompt in `core/train` is an attack, and none of the extra benign sources contain non-Latin text. This is the main target for the neural models.
+
+![Over-defense by training mix](docs/figures/baselines_mix_overdefense.png)
 
 ## License
 
