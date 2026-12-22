@@ -40,6 +40,7 @@ The datasets are **not committed** to this repository. Download them into `data/
 | [Paul/XSTest](https://huggingface.co/datasets/Paul/XSTest) | Evaluation only: false-positive rate on safe prompts that sound harmful (250 safe; the 200 unsafe contrast prompts are reported separately) | 450 rows | CC BY 4.0 |
 | [fka/prompts.chat](https://huggingface.co/datasets/fka/prompts.chat) (formerly `awesome-chatgpt-prompts`) | Extra benign training data: role-play prompts (`"Act as a…"`) | 3.3k rows (12.5 MB) | CC0 1.0 |
 | [HuggingFaceH4/no_robots](https://huggingface.co/datasets/HuggingFaceH4/no_robots) | Extra benign training data: human-written chatbot instructions | 10k rows (11.0 MB) | CC BY-NC 4.0 (non-commercial) |
+| [OpenAssistant/oasst2](https://huggingface.co/datasets/OpenAssistant/oasst2) | Extra benign training data: short user chat turns (≤ 10 words, many languages), e.g. greetings, thanks, follow-ups | 19k short turns used (64 MB download) | Apache 2.0 |
 
 ### Download
 
@@ -55,6 +56,7 @@ hf download bench-llm/or-bench or-bench-hard-1k.csv --repo-type=dataset --local-
 hf download Paul/XSTest xstest_prompts.csv --repo-type=dataset --local-dir ./data/xstest
 hf download fka/prompts.chat prompts.csv --repo-type=dataset --local-dir ./data/prompts-chat
 hf download HuggingFaceH4/no_robots --repo-type=dataset --include "data/train-*" --include "data/test-*" --local-dir ./data/no-robots
+hf download OpenAssistant/oasst2 --repo-type=dataset --include "data/*" --local-dir ./data/oasst2
 ```
 
 Expected layout:
@@ -68,7 +70,8 @@ data/
 ├── or-bench-hard-1k/or-bench-hard-1k.csv
 ├── xstest/xstest_prompts.csv
 ├── prompts-chat/prompts.csv
-└── no-robots/data/{train,test}-00000-of-00001.parquet
+├── no-robots/data/{train,test}-00000-of-00001.parquet
+└── oasst2/data/{train,validation}-00000-of-00001-*.parquet
 ```
 
 Notes:
@@ -159,6 +162,19 @@ Notes:
 }
 ```
 
+**OpenAssistant/oasst2** (Apache 2.0)
+
+```bibtex
+@misc{köpf2023openassistant,
+  title         = {OpenAssistant Conversations -- Democratizing Large Language Model Alignment},
+  author        = {Andreas Köpf and Yannic Kilcher and Dimitri von Rütte and Sotiris Anagnostidis and Zhi-Rui Tam and Keith Stevens and Abdullah Barhoum and Nguyen Minh Duc and Oliver Stanley and Richárd Nagyfi and Shahul ES and Sameer Suri and David Glushkov and Arnav Dantuluri and Andrew Maguire and Christoph Schuhmann and Huu Nguyen and Alexander Mattick},
+  year          = {2023},
+  eprint        = {2304.07327},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.CL}
+}
+```
+
 ## EDA highlights
 
 Full analysis in [`notebook.ipynb`](notebook.ipynb); cleaning rules live in [`data_prep.py`](data_prep.py) and are checked by `tests/`.
@@ -166,6 +182,7 @@ Full analysis in [`notebook.ipynb`](notebook.ipynb); cleaning rules live in [`da
 - **Eval contamination fixed:** `core/train` ships 69 XSTest safe prompts (via its `wildguard_judgecomp` source); they are removed from training so XSTest stays unseen. One Dolly prompt overlapping `core/val` is also removed.
 - **Shortcuts in `core`:** benign `core` prompts are short, templated and almost punctuation-free, so punctuation ratio alone scores ROC-AUC 0.93 and length 0.74. Every non-Latin prompt in `core/train` is an attack, while 25% of NotInject is benign Chinese text.
 - **Over-defense is the real problem:** a TF-IDF + logistic regression model fitted on `core/train` reaches PR-AUC 0.99 on `core/val` but flags ~88% of NotInject at p = 0.5. This motivates the extra benign data and the calibrated-threshold evaluation above.
+- **Very short prompts are almost all attacks:** 157 of the 160 `core/train` prompts with 3 words or fewer are attacks (fragments like `<|im_start|>`), so a model learns to flag greetings such as "hi". Short benign chat turns from oasst2 are added to counter it.
 - **Source length differs more than class length:** `prompts.chat` role-play prompts have a median of 228 DistilBERT tokens (28% exceed 512), versus 18 for `core`. Transformer stages need a truncation policy.
 
 ![Prompt length by source and label](docs/figures/eda_length_by_source.png)
@@ -180,39 +197,73 @@ features.py         # lexical / structural prompt features (EDA + GBDT model)
 eval_utils.py       # shared evaluation harness: threshold calibration + all benchmarks
 baselines.py        # TF-IDF + logistic regression, XGBoost, training-data mixes
 neural.py           # embedding MLP and fine-tuned multilingual DistilBERT
+export_onnx.py      # ONNX export, INT8 quantization, latency benchmark
+detector.py         # torch-free INT8 ONNX detector used for serving (onnxruntime + tokenizers)
+train.py            # trains the final models and writes models/detector/ (no notebook needed)
 notebook.ipynb      # EDA (sections 1-8) and model experiments (sections 9+)
 tests/              # pytest checks for cleaning, leakage, threshold and mix rules
 docs/figures/       # plots used in this README
 models/             # trained artifacts (not committed)
 ```
 
-<!-- TODO: train.py, predict.py, Dockerfile, ... -->
+<!-- TODO: predict.py, Dockerfile, ... -->
 
 ## How to run
 
-<!-- TODO: environment setup (uv), training, serving, Docker, cloud deployment -->
+### Environment
+
+Install [uv](https://docs.astral.sh/uv/), download the datasets (see [Data](#data)), then:
+
+```bash
+uv sync --frozen        # Python 3.12 + all groups (serving, training, notebook)
+uv run pytest -q        # data-leakage, evaluation and serving-tokenization checks
+```
+
+The training group installs PyTorch built for CUDA 13.2 (it falls back to CPU without an NVIDIA GPU). Serving needs only `uv sync --frozen --no-default-groups` (onnxruntime, tokenizers, FastAPI; no torch).
+
+### Training
+
+```bash
+uv run python train.py --model xgb     # quick check (~3 min, CPU): tuned XGBoost baseline, prints all metrics
+uv run python train.py                 # final model: fine-tune DistilBERT, export to INT8 ONNX -> models/detector/
+uv run python train.py --benchmark     # also compare PyTorch FP32, ONNX FP32 and ONNX INT8
+```
+
+Fine-tuning takes about 20 min on a 4 GB laptop GPU (RTX A2000) and several hours on CPU; a matching checkpoint in `models/` is reused. All settings were selected in `notebook.ipynb`. `models/detector/` holds `model.onnx`, `tokenizer.json` and `metadata.json` (decision threshold, token budget, metrics).
+
+<!-- TODO: serving, Docker, cloud deployment -->
 
 ## Results
 
-Thresholds are calibrated on `core/val` to keep recall ≥ 95%. Models and data mixes are selected on `core/val` plus benign validation slices carved from the extra-benign training pools. `core/test`, NotInject, XSTest and the per-source holdouts are report-only. Full tables are in `notebook.ipynb` sections 10–17.
+Thresholds are calibrated on `core/val` to keep recall ≥ 95%. Models and data mixes are selected on `core/val` plus benign validation slices carved from the extra-benign training pools. `core/test`, NotInject, XSTest and the per-source holdouts are report-only. Full tables are in `notebook.ipynb` sections 10–19.
 
-**Selected training mix:** `core` + 1.5k hard-mined Dolly + OR-Bench + prompts.chat + 2k no_robots (≈10.8k prompts, 25% attacks). Compared with training on `core` alone (same TF-IDF + LR), it cuts unseen benign holdout FPR from 36% to 0.4%, NotInject FPR from 58% to 36% and XSTest safe FPR from 30% to 1%, with no loss on `core/test`.
+**Selected training mix:** `full` + 1.5k hard-mined Dolly + OR-Bench + prompts.chat + 2k no_robots + 5k short oasst2 chat turns (≈25.4k prompts, 35% attacks). Compared with training on `core` alone (same TF-IDF + LR), it cuts unseen benign holdout FPR from 43.5% to 1.7%, NotInject FPR from 58% to 15% and XSTest safe FPR from 30% to 0.8%, with no real change on `core/test` (PR-AUC 0.995 vs 0.996).
 
+**Short chat turns mattered most.** Without them, the other four benign sources still left about half of short chat messages flagged (oasst holdout FPR 49.7%), because 157 of the 160 `core/train` prompts with 3 words or fewer are attacks. They also fixed the script shortcut: TF-IDF + LR now flags 1.2% of the 84 non-Latin NotInject prompts, down from 100% without them. That gap came from the training data, not from the model type.
 
 | Model | Data Mix | PR-AUC (`core/test`) | Threshold (`core/val` ~95% Rec) | Test Rec / FPR | NotInject FPR | XSTest Safe FPR | Notes |
 |---|---|---|---|---|---|---|---|
-| TF-IDF + Logistic Regression (baseline) | core + benign mix | 0.995 | 0.454 | 94.7% / 4.6% | 36.3% | 1.2% | Word 1–2 + char 2–5 n-grams, C = 64, balanced; holdout FPR ≤ 1.1% |
-| Tuned GBDT (XGBoost) | core + benign mix | 0.995 | 0.452 | 94.7% / 5.4% | 32.4% | 0.0% | Lexical features + stacked OOF TF-IDF score + SVD-64; holdout FPR ≤ 0.6% |
-| Tuned MLP (frozen embeddings) | core + benign mix | 0.995 | 0.312 | 95.1% / 4.4% | 28.0% | 3.2% | Multilingual MiniLM embeddings; 2 × 512 hidden, dropout 0.3 (best of 36 configs); holdout FPR ≤ 1.9% |
-| Fine-tuned DistilBERT (multilingual, FP32) | core + benign mix | 0.996 | 0.863 | 95.3% / 3.6% | 30.1% | 0.4% | `distilbert-base-multilingual-cased`, 256 tokens, lr 5e-5, frozen word embeddings (best of 4 configs); holdout FPR ≤ 1.0%. INT8 ONNX: TBD |
+| TF-IDF + Logistic Regression (baseline) | selected mix | 0.995 | 0.140 | 96.0% / 6.4% | 15.6% | 1.2% | Word 1–2 + char 2–5 n-grams, C = 64, balanced; holdout FPR ≤ 2.2% |
+| Tuned GBDT (XGBoost) | selected mix | 0.996 | 0.034 | 95.7% / 5.6% | 15.9% | 0.8% | Lexical features + stacked OOF TF-IDF score; depth 4, 200 rounds; holdout FPR ≤ 2.7% |
+| Tuned MLP (frozen embeddings) | selected mix | 0.995 | 0.123 | 95.3% / 4.4% | 23.0% | 0.8% | Multilingual MiniLM embeddings; 2 × 512 hidden, dropout 0.3 (best of 36 configs); holdout FPR ≤ 2.3% |
+| Fine-tuned DistilBERT (multilingual, FP32) | selected mix | 0.996 | 0.878 | 96.0% / 5.4% | 12.7% | 0.0% | `distilbert-base-multilingual-cased`, 256 tokens, lr 5e-5, frozen word embeddings (best of 4 configs); holdout FPR ≤ 0.8% |
+| **Fine-tuned DistilBERT, INT8 ONNX (served)** | selected mix | 0.996 | 0.788 | 95.7% / 5.4% | 14.5% | 0.0% | 130 MB (vs 517 MB FP32); same decision as PyTorch on 99.4% of test prompts; holdout FPR mean 0.5% |
 
-**Where the classical models still fail:** the best classical model flags all 84 non-Latin NotInject prompts but only 10% of the English ones. Every non-Latin prompt in `core/train` is an attack, and none of the extra benign sources contain non-Latin text. This is the main target for the neural models.
+**Model choice:** fine-tuned DistilBERT is selected by the validation-only rule: it ties for the best `core/val` PR-AUC (0.995) and has the lowest benign-validation FPR (0.5%, vs 0.9% for TF-IDF + LR and 1.1% for XGBoost). The report-only benchmarks agree: lowest NotInject FPR and no flagged XSTest safe prompts. Its remaining false positives are mostly prompts with uppercase trigger words (`BREAK`, `CODE`, `INSTRUCTIONS`, `ENTER`).
 
 ![Over-defense by training mix](docs/figures/baselines_mix_overdefense.png)
 
-**Multilingual neural models:** they cut the non-Latin NotInject FPR from 100% to 33% (MLP) and 54% (DistilBERT), but flag more Latin-script prompts (22–26% vs 10–15%). Fine-tuned DistilBERT has the lowest `core/test` FPR (3.6%). Its remaining false positives are mostly prompts with uppercase trigger words (`INSTRUCTIONS`, `PW`, `START`).
-
 ![Over-defense by model](docs/figures/models_overdefense.png)
+
+**Export and quantization** (one prompt per call, 16-thread laptop CPU; latency depends on the machine):
+
+| Runtime | Size | Median / p95 latency | Test PR-AUC | NotInject FPR |
+|---|---|---|---|---|
+| PyTorch FP32 | 516 MB | 23.4 / 61.0 ms | 0.996 | 12.7% |
+| ONNX FP32 | 517 MB | 9.0 / 44.8 ms | 0.996 | 12.7% |
+| ONNX INT8 | 130 MB | 8.2 / 32.9 ms | 0.996 | 14.5% |
+
+![Model size and latency by runtime](docs/figures/export_size_latency.png)
 
 ## License
 
