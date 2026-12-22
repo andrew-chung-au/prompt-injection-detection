@@ -18,6 +18,8 @@ dependencies = [
 train = [
     "accelerate>=1.16.0",
     "huggingface-hub>=0.27",
+    "onnx>=1.24.0",
+    "onnxscript>=0.7.2",
     "pandas>=2.2",
     "pyarrow>=18.0",
     "scikit-learn>=1.5",
@@ -25,7 +27,6 @@ train = [
     "torch>=2.16.0",
     "transformers>=5.27.1",
     "xgboost>=2.1",
-    # Added later for ONNX export: "optimum[onnxruntime]"
 ]
 dev = [
     "httpx>=0.28",
