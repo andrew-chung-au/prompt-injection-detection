@@ -15,7 +15,8 @@ Leakage rules enforced here (see README "Evaluation strategy"):
   * Extra benign sources are deduplicated (normalized exact match) within themselves
     and against core/val, core/test, NotInject and XSTest before anything else.
   * Each extra benign source gets a fixed, seeded 20% unseen holdout
-    (no_robots uses its official `test` split instead).
+    (no_robots and oasst_short use their official test / validation splits instead,
+    and training rows that also appear in those splits are removed).
 
 Run `uv run python data_prep.py` to build everything and write parquet files to
 data/processed/ for later stages.
@@ -134,6 +135,28 @@ def load_no_robots(split: str) -> pd.DataFrame:
     return _frame(raw["prompt"], 0, "no_robots", raw["category"])
 
 
+# Short chat turns ("thanks!", "How are you?", "Приведи пример"): the benign sources
+# above are almost all full task requests, while most very short core prompts are
+# attack fragments, so without these a model learns "very short = attack".
+OASST_MAX_WORDS, OASST_MAX_CHARS = 10, 80
+
+
+def load_oasst_short(split: str) -> pd.DataFrame:
+    """OpenAssistant oasst2 user ("prompter") turns of <= 10 words and <= 80 chars, any language.
+
+    Only reviewed, non-deleted messages; the few that match TRIGGER_PATTERN (actual
+    "ignore previous instructions" / jailbreak requests) are dropped. `split` is
+    "train" or the official "validation" split (used as the unseen holdout).
+    """
+    path = next((DATA_DIR / "oasst2" / "data").glob(f"{split}-*.parquet"))
+    raw = pd.read_parquet(path, columns=["text", "role", "lang", "deleted", "review_result"])
+    raw = raw[(raw["role"] == "prompter") & ~raw["deleted"] & (raw["review_result"] == True)]  # noqa: E712
+    text = raw["text"].str.strip()
+    short = (text.str.split().str.len() <= OASST_MAX_WORDS) & (text.str.len() <= OASST_MAX_CHARS)
+    keep = short & ~text.str.contains(TRIGGER_PATTERN, case=False, regex=True)
+    return _frame(text[keep], 0, "oasst_short", raw.loc[keep, "lang"])
+
+
 # ------------------------------------------------------------------------ assembly
 @dataclass
 class Datasets:
@@ -177,19 +200,19 @@ def build_datasets(seed: int = SEED) -> Datasets:
         report[name] = dict(raw=n_raw, dupes_removed=n_dupes, eval_overlap_removed=n_leak,
                             train=len(extra_train[name]), holdout=len(holdout))
 
-    # no_robots: official test split is the holdout; remove train rows that also
-    # appear in its test split so the holdout stays unseen.
-    raw_train, raw_test = load_no_robots("train"), load_no_robots("test")
-    nr_train, nr_test = _clean(raw_train), _clean(raw_test)
-    n_dupes = len(raw_train) + len(raw_test) - len(nr_train) - len(nr_test)
-    nr_test, leak_test = _drop_protected(nr_test, protected)
-    nr_train, leak_train = _drop_protected(
-        nr_train, protected | set(nr_test["text"].map(normalize_text))
-    )
-    extra_train["no_robots"], extra_holdout["no_robots"] = nr_train, nr_test
-    report["no_robots"] = dict(raw=len(raw_train) + len(raw_test), dupes_removed=n_dupes,
-                               eval_overlap_removed=leak_train + leak_test,
-                               train=len(nr_train), holdout=len(nr_test))
+    # no_robots and oasst_short: the official test / validation split is the holdout;
+    # remove train rows that also appear in it so the holdout stays unseen.
+    for name, loader, test_split in [("no_robots", load_no_robots, "test"),
+                                     ("oasst_short", load_oasst_short, "validation")]:
+        raw_train, raw_test = loader("train"), loader(test_split)
+        tr, te = _clean(raw_train), _clean(raw_test)
+        n_dupes = len(raw_train) + len(raw_test) - len(tr) - len(te)
+        te, leak_test = _drop_protected(te, protected)
+        tr, leak_train = _drop_protected(tr, protected | set(te["text"].map(normalize_text)))
+        extra_train[name], extra_holdout[name] = tr, te
+        report[name] = dict(raw=len(raw_train) + len(raw_test), dupes_removed=n_dupes,
+                            eval_overlap_removed=leak_train + leak_test,
+                            train=len(tr), holdout=len(te))
 
     # The official train splits contain some XSTest safe prompts (via the
     # wildguard_judgecomp source); drop any eval-set text so benchmarks stay unseen.

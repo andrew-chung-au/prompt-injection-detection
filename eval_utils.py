@@ -11,7 +11,8 @@ A model is anything with a `score(texts) -> np.ndarray` of attack probabilities
        NotInject FPR overall, by level (one / two / three) and by script
        (Latin vs. non-Latin, see features.is_non_latin),
        XSTest safe FPR, plus XSTest unsafe recall as a contrast,
-       FPR on each unseen extra-benign holdout (dolly, or_bench, prompts_chat, no_robots);
+       FPR on each unseen extra-benign holdout (dolly, or_bench, prompts_chat, no_robots,
+       oasst_short);
   4. optionally reports FPR on benign *validation* slices, the only over-defense
      signal that model / data-mix selection is allowed to use.
 """
@@ -29,7 +30,7 @@ from sklearn.metrics import average_precision_score, roc_auc_score
 from features import is_non_latin
 
 TARGET_RECALL = 0.95
-HOLDOUT_SOURCES = ["dolly", "or_bench", "prompts_chat", "no_robots"]
+HOLDOUT_SOURCES = ["dolly", "or_bench", "prompts_chat", "no_robots", "oasst_short"]
 
 
 @dataclass
