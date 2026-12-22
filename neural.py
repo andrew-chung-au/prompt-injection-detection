@@ -23,8 +23,8 @@ import torch
 from sklearn.metrics import average_precision_score
 from torch import nn
 
-from baselines import truncate
 from data_prep import PROCESSED_DIR, SEED
+from detector import head_tail_ids, truncate
 
 EMBED_MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 BACKBONE = "distilbert-base-multilingual-cased"
@@ -165,6 +165,13 @@ class FineTuneConfig:
         return f"{self.model_name.split('/')[-1]}-L{self.max_len}-lr{self.lr:g}-{h}"
 
 
+def checkpoint_path(cfg: FineTuneConfig, texts, labels, models_dir: Path = Path("models")) -> Path:
+    """models/<config slug>-data<hash of the training texts + labels>."""
+    data_key = hashlib.sha1("\x1f".join(map(str, texts)).encode()
+                            + np.asarray(labels).tobytes()).hexdigest()[:8]
+    return Path(models_dir) / f"{cfg.slug()}-data{data_key}"
+
+
 class FineTunedTransformer:
     """Sequence classifier fine-tuned end to end; early-stops on core/val PR-AUC."""
 
@@ -178,15 +185,9 @@ class FineTunedTransformer:
     # -- tokenization: head + tail token truncation
     def encode(self, texts) -> list[list[int]]:
         tok, cfg = self.tokenizer, self.cfg
-        budget = cfg.max_len - 2
         ids = tok([truncate(str(t)) for t in texts], add_special_tokens=False,
                   truncation=False, verbose=False)["input_ids"]
-        out = []
-        for x in ids:
-            if len(x) > budget:
-                x = x[: cfg.head_tokens] + x[-(budget - cfg.head_tokens):]
-            out.append([tok.cls_token_id] + x + [tok.sep_token_id])
-        return out
+        return [head_tail_ids(x, cfg.max_len, cfg.head_tokens, tok.cls_token_id, tok.sep_token_id) for x in ids]
 
     def _batches(self, ids, order, batch_size):
         pad = self.tokenizer.pad_token_id
@@ -200,8 +201,11 @@ class FineTunedTransformer:
                 att[r, : len(ids[i])] = 1
             yield idx, inp, att
 
+    def _device(self) -> torch.device:
+        return next(self.model.parameters()).device     # wherever the model lives (GPU, or CPU for benchmarks)
+
     def _autocast(self):
-        dev = device()
+        dev = self._device()
         if dev.type == "cuda":
             dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
             return torch.autocast("cuda", dtype=dtype)
@@ -210,7 +214,7 @@ class FineTunedTransformer:
     @torch.no_grad()
     def _predict_ids(self, ids, batch_size: int = 64) -> np.ndarray:
         self.model.eval()
-        dev = device()
+        dev = self._device()
         order = np.argsort([len(x) for x in ids])        # length-sorted = less padding
         out = np.zeros(len(ids))
         for idx, inp, att in self._batches(ids, order, batch_size):
@@ -289,14 +293,14 @@ class FineTunedTransformer:
         return path
 
     @classmethod
-    def load(cls, path: Path) -> "FineTunedTransformer":
+    def load(cls, path: Path, device_name: str | None = None) -> "FineTunedTransformer":
         from transformers import AutoModelForSequenceClassification, AutoTokenizer
         path = Path(path)
         meta = json.loads((path / "finetune_config.json").read_text())
         obj = cls.__new__(cls)
         obj.cfg = FineTuneConfig(**meta["config"])
         obj.tokenizer = AutoTokenizer.from_pretrained(path)
-        obj.model = AutoModelForSequenceClassification.from_pretrained(path).to(device())
+        obj.model = AutoModelForSequenceClassification.from_pretrained(path).to(device_name or device())
         obj.history, obj.best_epoch = meta["history"], meta["best_epoch"]
         return obj
 
@@ -304,9 +308,7 @@ class FineTunedTransformer:
     def fit_or_load(cls, cfg: FineTuneConfig, texts, labels, val_texts, val_labels,
                     models_dir: Path = Path("models"), log=print) -> "FineTunedTransformer":
         """Reuse a saved checkpoint for this exact config + training data, otherwise train and save."""
-        data_key = hashlib.sha1("\x1f".join(map(str, texts)).encode()
-                                + np.asarray(labels).tobytes()).hexdigest()[:8]
-        path = Path(models_dir) / f"{cfg.slug()}-data{data_key}"
+        path = checkpoint_path(cfg, texts, labels, models_dir)
         if (path / "finetune_config.json").exists():
             log(f"loading cached checkpoint {path}")
             return cls.load(path)

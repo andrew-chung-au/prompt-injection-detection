@@ -18,18 +18,13 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import StratifiedKFold
 
 from data_prep import SEED, Datasets
+from detector import HEAD_CHARS, TAIL_CHARS, truncate  # noqa: F401 (re-exported)
 from features import lexical_features
 
 # Long prompts (prompts.chat median ~1k chars, max 144k) are cut to head + tail
 # before vectorizing: injections usually sit at the start or the end of a prompt,
 # and char n-grams over 100k-char texts are slow without adding signal.
-HEAD_CHARS, TAIL_CHARS = 3000, 1000
-
-
-def truncate(text: str) -> str:
-    if len(text) <= HEAD_CHARS + TAIL_CHARS:
-        return text
-    return text[:HEAD_CHARS] + " … " + text[-TAIL_CHARS:]
+# `truncate` lives in detector.py so the torch-free serving code shares it.
 
 
 def _prep(texts) -> list[str]:
@@ -47,6 +42,7 @@ class Mix:
     no_robots_n: int | None = 0        # 0 = none, None = all, int = random sample
     or_bench: bool = False
     prompts_chat: bool = False
+    oasst_n: int | None = 0            # short chat turns; 0 = none, None = all, int = random sample
 
 
 def build_mix(ds: Datasets, pools: dict[str, pd.DataFrame], mix: Mix,
@@ -73,21 +69,25 @@ def build_mix(ds: Datasets, pools: dict[str, pd.DataFrame], mix: Mix,
         parts.append(pools["or_bench"])
     if mix.prompts_chat:
         parts.append(pools["prompts_chat"])
+    if mix.oasst_n is None:
+        parts.append(pools["oasst_short"])
+    elif mix.oasst_n > 0:
+        parts.append(pools["oasst_short"].sample(mix.oasst_n, random_state=seed))
     cols = ["text", "label", "dataset", "category"]
     return pd.concat([p[cols] for p in parts], ignore_index=True)
 
 
 # Selected in notebook sections 10.1-10.2; reused by the neural models and train.py.
-SELECTED_MIX = Mix("core +benign mix (nr 2k)", dolly="hard", no_robots_n=2000,
-                   or_bench=True, prompts_chat=True)
+SELECTED_MIX = Mix("full +benign mix +oasst 5k", base="full", dolly="hard", no_robots_n=2000,
+                   or_bench=True, prompts_chat=True, oasst_n=5000)
 HARD_MINING_CFG = dict(word_ngrams=(1, 2), char_ngrams=(2, 5), sublinear_tf=False, C=32)
 
 
 def selected_training_mix(ds: Datasets, pools: dict[str, pd.DataFrame]) -> pd.DataFrame:
     """The training set selected in the baseline experiments (notebook section 10.2).
 
-    core + 1.5k hard-mined Dolly + OR-Bench + prompts.chat + 2k no_robots, with
-    Dolly mined by the selected core-only TF-IDF + LR (section 10.1).
+    full + 1.5k hard-mined Dolly + OR-Bench + prompts.chat + 2k no_robots + 5k oasst
+    short chat turns, with Dolly mined by the selected core-only TF-IDF + LR (section 10.1).
     """
     miner = TfidfLR(**HARD_MINING_CFG).fit(ds.train_core["text"], ds.train_core["label"])
     return build_mix(ds, pools, SELECTED_MIX, dolly_scorer=miner)
