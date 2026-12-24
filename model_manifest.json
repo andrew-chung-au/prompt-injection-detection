@@ -1,0 +1,20 @@
+{
+  "tag": "model-v1",
+  "base_url": "https://github.com/andrew-chung-au/prompt-injection-detection/releases/download/model-v1",
+  "checkpoint": "distilbert-base-multilingual-cased-L256-lr5e-05-831aef49-data81ae1529",
+  "threshold": 0.78778475522995,
+  "files": {
+    "model.onnx": {
+      "sha256": "4b0b61c5c2ae7cfedcac4c644200e2b75779b713a55f1fc2fc3ae20a78cf55b4",
+      "bytes": 135799709
+    },
+    "tokenizer.json": {
+      "sha256": "bf1b59b7b11c95f194f51708d918eea378e09d05f84c0e1656dc5180e8117088",
+      "bytes": 2919362
+    },
+    "metadata.json": {
+      "sha256": "455c3848ee598c68e9c9f8451b67c08785319dd139df7af20a716e1af97f27bd",
+      "bytes": 1460
+    }
+  }
+}
