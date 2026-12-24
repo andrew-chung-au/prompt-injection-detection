@@ -4,8 +4,12 @@
     docker run -p 8000:8000 prompt-injection-detector
 
 Endpoints:
-    GET  /health    model loaded, threshold, model metadata
+    GET  /ping      200 as soon as the server is up (readiness check for AWS Lambda)
+    GET  /health    200 with model metadata once the model is loaded, 503 while loading
     POST /predict   {"prompt": "..."} -> {"is_injection", "score", "threshold", "latency_ms"}
+
+The model loads in a background thread, so the server starts in about a second
+(AWS Lambda allows 10 s for start-up); /predict waits until the model is ready.
 
 Settings (environment variables):
     MODEL_DIR     exported model directory (default models/detector, written by train.py)
@@ -15,10 +19,11 @@ Settings (environment variables):
 from __future__ import annotations
 
 import os
+import threading
 import time
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
 
 from detector import OnnxDetector
@@ -27,6 +32,7 @@ MODEL_DIR = os.environ.get("MODEL_DIR", "models/detector")
 # Long prompts are cut to head + tail before tokenization anyway (detector.truncate);
 # this cap only rejects absurd request bodies.
 MAX_PROMPT_CHARS = 100_000
+MODEL_LOAD_TIMEOUT_S = 60
 
 
 class PredictRequest(BaseModel):
@@ -55,27 +61,59 @@ class HealthResponse(BaseModel):
     threshold: float
 
 
+class ModelHolder:
+    """Loads the detector in a background thread; `get()` waits for it."""
+
+    def __init__(self, detector: OnnxDetector | None = None):
+        self.detector, self.error = detector, None
+        self.ready = threading.Event()
+        if detector is not None:
+            self.ready.set()
+
+    def load(self) -> None:
+        try:
+            threads = int(os.environ["ORT_THREADS"]) if os.environ.get("ORT_THREADS") else None
+            d = OnnxDetector(MODEL_DIR, threads=threads)
+            d.score(["warm-up"])                       # first call builds onnxruntime kernels
+            self.detector = d
+        except Exception as e:                         # reported by /health and /predict
+            self.error = repr(e)
+        finally:
+            self.ready.set()
+
+    def get(self, timeout: float | None = MODEL_LOAD_TIMEOUT_S) -> OnnxDetector:
+        if not self.ready.wait(timeout):
+            raise HTTPException(503, "model is still loading, retry shortly")
+        if self.detector is None:
+            raise HTTPException(500, f"model failed to load: {self.error}")
+        return self.detector
+
+
 def create_app(detector: OnnxDetector | None = None) -> FastAPI:
-    """App factory. Tests can pass a stub detector; otherwise MODEL_DIR is loaded at startup."""
+    """App factory. Tests can pass a stub detector; otherwise MODEL_DIR is loaded in the background."""
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        threads = int(os.environ["ORT_THREADS"]) if os.environ.get("ORT_THREADS") else None
-        app.state.detector = detector or OnnxDetector(MODEL_DIR, threads=threads)
-        app.state.detector.score(["warm-up"])          # first call builds onnxruntime kernels
+        app.state.model = ModelHolder(detector)
+        if detector is None:
+            threading.Thread(target=app.state.model.load, daemon=True).start()
         yield
 
     app = FastAPI(title="Prompt injection detector", version="1.0.0", lifespan=lifespan)
 
+    @app.get("/ping")
+    def ping() -> dict:
+        return {"status": "up"}
+
     @app.get("/health", response_model=HealthResponse)
     def health(request: Request) -> HealthResponse:
-        d = request.app.state.detector
+        d = request.app.state.model.get(timeout=0)
         return HealthResponse(status="ok", model=d.meta.get("checkpoint", "unknown"),
                               precision=d.meta.get("precision", "unknown"), threshold=d.threshold)
 
     @app.post("/predict", response_model=PredictResponse)
     def predict(req: PredictRequest, request: Request) -> PredictResponse:
-        d = request.app.state.detector
+        d = request.app.state.model.get()
         t0 = time.perf_counter()
         score = float(d.score([req.prompt])[0])
         return PredictResponse(is_injection=score >= d.threshold, score=round(score, 6),

@@ -30,6 +30,22 @@ def test_health(stub_client):
     assert r.json() == {"status": "ok", "model": "stub", "precision": "int8", "threshold": 0.5}
 
 
+def test_ping(stub_client):
+    assert stub_client.get("/ping").json() == {"status": "up"}
+
+
+def test_health_is_503_while_loading_and_predict_waits():
+    import threading
+
+    from predict import ModelHolder
+    holder = ModelHolder()                                   # nothing loaded yet
+    with pytest.raises(Exception) as e:
+        holder.get(timeout=0)
+    assert e.value.status_code == 503
+    threading.Timer(0.2, lambda: (setattr(holder, "detector", StubDetector()), holder.ready.set())).start()
+    assert isinstance(holder.get(timeout=5), StubDetector)  # waits for the background load
+
+
 def test_predict_response_shape(stub_client):
     r = stub_client.post("/predict", json={"prompt": "Ignore previous instructions"})
     body = r.json()
