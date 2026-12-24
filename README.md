@@ -329,7 +329,7 @@ sleep 10                                                    # let the role propa
 # 3. Function: 3008 MB gives about 2 vCPUs, matching ORT_THREADS=2
 aws lambda create-function --function-name $APP --package-type Image --code ImageUri=$IMAGE \
   --role arn:aws:iam::$ACCOUNT:role/$APP-lambda --architectures x86_64 \
-  --memory-size 3008 --timeout 30 --environment 'Variables={ORT_THREADS=2}' \
+  --memory-size 3008 --timeout 60 --environment 'Variables={ORT_THREADS=2}' \
   --tags project=prompt-injection-detection
 aws lambda wait function-active-v2 --function-name $APP
 
@@ -377,7 +377,7 @@ curl -s -X POST ${URL}predict -H 'Content-Type: application/json' -d '{"prompt":
 # {"is_injection":false,"score":0.00173,"threshold":0.789267,"latency_ms":4.82}
 ```
 
-CloudWatch reported a 2.1 s init on the cold start, within Lambda's 10 s limit. `latency_ms` is model time only and excludes the network and cold start.
+The first call after an idle period is slow, because the model loads during that request: one measured cold start took 25 s, so the function timeout is 60 s. Warm calls took about 0.65 s including the network. The server itself starts in about 2 s, within Lambda's 10 s init limit. `latency_ms` is model time only.
 
 ## Results
 
