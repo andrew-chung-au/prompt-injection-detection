@@ -4,9 +4,9 @@
 
 Maintainer, after `train.py` has written models/detector/ and before uploading the release:
 
-    python download_model.py --write-manifest --tag model-v1
-    gh release create model-v1 models/detector/model.onnx models/detector/tokenizer.json \
-        models/detector/metadata.json --title "Detector model v1"
+    python download_model.py --write-manifest --tag model-v2
+    gh release create model-v2 models/detector/model.onnx models/detector/tokenizer.json \
+        models/detector/metadata.json --title "Detector model v2"
 
 Standard library only, so it runs in the Docker build and with the serving dependencies.
 """
@@ -88,7 +88,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--dir", type=Path, default=MODEL_DIR, help="model directory (default models/detector)")
     ap.add_argument("--write-manifest", action="store_true", help="record checksums of --dir for a release")
-    ap.add_argument("--tag", default="model-v1", help="release tag for --write-manifest")
+    ap.add_argument("--tag", default="model-v2", help="release tag for --write-manifest")
     args = ap.parse_args(argv)
     if args.write_manifest:
         write_manifest(args.tag, args.dir)
