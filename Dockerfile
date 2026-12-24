@@ -3,6 +3,8 @@
 #   docker run --rm -p 8000:8000 prompt-injection-detector
 # The model is downloaded from the GitHub Release pinned in model_manifest.json
 # (SHA-256 checked), so the build works from a fresh clone without training.
+# The same image runs on AWS Lambda: the Lambda Web Adapter extension forwards
+# invocations to uvicorn there, and does nothing anywhere else.
 
 # --- build stage: serving dependencies from the lockfile + the pinned model
 FROM python:3.12-slim AS build
@@ -21,7 +23,9 @@ WORKDIR /app
 COPY --from=build /app/.venv /app/.venv
 COPY --from=build /app/models/detector /app/models/detector
 COPY detector.py predict.py ./
-ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1 MODEL_DIR=/app/models/detector PORT=8000
+COPY --from=public.ecr.aws/awsguru/aws-lambda-adapter:1.1.0 /lambda-adapter /opt/extensions/lambda-adapter
+ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1 MODEL_DIR=/app/models/detector PORT=8000 \
+    AWS_LWA_PORT=8000 AWS_LWA_READINESS_CHECK_PATH=/ping
 USER app
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s \
