@@ -1,0 +1,9 @@
+# Only these files are needed in the image; the model is downloaded during the build.
+*
+!pyproject.toml
+!uv.lock
+!.python-version
+!detector.py
+!predict.py
+!download_model.py
+!model_manifest.json
