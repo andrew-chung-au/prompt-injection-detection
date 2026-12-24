@@ -60,7 +60,10 @@ def quantize_int8(fp32_path: str | Path, out_path: str | Path) -> Path:
     fp32_path, out_path = Path(fp32_path), Path(out_path)
     pre = out_path.with_name(out_path.stem + ".pre.onnx")
     quant_pre_process(str(fp32_path), str(pre), skip_symbolic_shape=True)
-    quantize_dynamic(str(pre), str(out_path), weight_type=QuantType.QInt8, per_channel=True)
+    # Unsigned weights (U8U8). The default signed weights (U8S8) use an x86 kernel that can
+    # saturate on CPUs without AVX-512 VNNI and then returns near-constant scores; AWS Lambda
+    # hosts are such CPUs. U8U8 never saturates, at the same size and accuracy.
+    quantize_dynamic(str(pre), str(out_path), weight_type=QuantType.QUInt8, per_channel=True)
     pre.unlink()
     return out_path
 

@@ -95,7 +95,7 @@ def train_distilbert(ds, benign_val, train, checkpoint: Path | None = None, benc
     print(f"exported + quantized in {time.perf_counter() - t0:.0f}s: "
           f"FP32 {size_mb(fp32):.0f} MB -> INT8 {size_mb(int8):.0f} MB")
 
-    write_model_dir(checkpoint, int8, DETECTOR_DIR, {"precision": "int8"})
+    write_model_dir(checkpoint, int8, DETECTOR_DIR, {"precision": "int8", "weight_type": "uint8"})
     det = OnnxDetector(DETECTOR_DIR)
     row = E.evaluate(det, ds, "DistilBERT, ONNX INT8", benign_val)
     row["size_mb"] = size_mb(int8)
