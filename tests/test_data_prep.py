@@ -25,7 +25,7 @@ def test_is_non_latin():
 @pytest.fixture(scope="module")
 def ds():
     if not (data_prep.DATA_DIR / "prompt-injection").exists():
-        pytest.skip("datasets not downloaded (see README 'Data')")
+        pytest.skip("datasets not downloaded (run download_data.py)")
     return data_prep.build_datasets()
 
 

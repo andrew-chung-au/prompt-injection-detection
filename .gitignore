@@ -1,4 +1,4 @@
-# Datasets are downloaded, not committed (see README "Data")
+# Datasets are downloaded, not committed (see docs/data.md)
 data/
 
 # Model artifacts (kept out of git until final artifact strategy is decided)

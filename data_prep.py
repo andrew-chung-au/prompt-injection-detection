@@ -7,7 +7,7 @@ Every dataset is loaded into one common schema:
     dataset         str   which source file it came from (core, full, dolly, ...)
     category        str   source-provided category (for EDA / error slices only)
 
-Leakage rules enforced here (see README "Evaluation strategy"):
+Leakage rules enforced here (see docs/results.md "Evaluation strategy"):
   * core/val and core/test are the official splits; full/val and full/test are
     byte-identical copies, so only core's are loaded.
   * NotInject and XSTest are eval-only and never enter a training frame. (core/train
